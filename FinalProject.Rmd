@@ -1,0 +1,167 @@
+---
+title: "Final Project"
+output: html_document
+---
+
+``` {r}
+
+install.packages(c("tidyverse", "shiny", "plotly", "patchwork"))
+library(tidyverse)
+library(rvest)
+library(dplyr)
+library(shiny)
+library(ggplot2)
+library(plotly)
+library(patchwork)
+```
+
+``` {r}
+# two dataset aquisition
+tigs_batters <- read_html("https://www.mlb.com/stats/detroit-tigers/2025") 
+tigs_pitchers <- read_html("https://www.mlb.com/stats/pitching/detroit-tigers/2025")
+
+#function to help scrape the html page
+scrape_to_df <- function(html_page, css_selector, col_name) {
+  values <- html_page %>%
+    html_elements(css_selector) %>%
+    html_text2()
+  
+  return(data.frame(setNames(list(values), col_name)))
+}
+
+#i found myself converting lots of columns to numeric, so a second custom function
+convert_cols_numeric <- function(df, col_names) {
+  df %>% mutate(across(all_of(col_names), as.numeric))
+}
+
+#a custom theme to look cool
+theme_custom <- function() {
+  theme_bw() + 
+    theme(
+      #background
+      plot.background = element_rect(fill = "midnightblue", color = NA),
+      panel.background = element_rect(fill = "midnightblue", color = NA),
+      
+      #grid lines
+      panel.grid.major = element_line(color = "white"),
+      panel.grid.minor = element_line(color = "white"),
+      panel.border = element_rect(color = "white", fill = NA),
+      
+      #text
+      plot.title = element_text(color = "white", face = "bold", size = 14),
+      axis.title = element_text(color = "white"),
+      axis.text = element_text(color = "white"),
+      legend.text = element_text(color = "white"),
+      legend.title = element_text(color = "white"),
+      legend.background = element_rect(fill = "midnightblue"),
+      
+      #facet strip
+      strip.background = element_rect(fill = "midnightblue"),
+      strip.text = element_text(color = "white")
+    )
+}
+
+#a custom color palette to differentiate on graphs
+tigers_palette <- c("Everyday" = "darkorange", "Bench" = "white",
+                    "Starter"  = "darkorange", "Reliever" = "white")
+
+```
+
+```{r}
+#this entire section is getting all the statistics needed for the batter dataset, by using my custom function
+
+batting_names <- tigs_batters %>%
+  html_elements(".full-G_bAyq40") %>%
+  html_text2() 
+#print(batting_names)
+
+batting_ops_df  <- scrape_to_df(tigs_batters, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(18)", "ops")
+#print(batting_ops_df)
+batting_ab_df   <- scrape_to_df(tigs_batters, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(4)", "ab")
+#print(batting_ab_df)
+batting_ks_df   <- scrape_to_df(tigs_batters, ".col-group-end-BOW7diD7 .cell-link-JQf5qBgJ", "ks")
+#print(batting_ks_df)
+batting_hrs_df  <- scrape_to_df(tigs_batters, ".notranslate .selected-h6IPIIxg", "hrs")
+#print(batting_hrs_df)
+batting_bbs_df  <- scrape_to_df(tigs_batters, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(11)", "bbs")
+#print(batting_bbs_df)
+
+
+```
+
+``` {r}
+#this entire section is getting all the statistics needed for the pitcher dataset, by using my custom function
+
+
+pitching_names <- tigs_pitchers %>%
+  html_elements(".full-G_bAyq40") %>%
+  html_text2() 
+#print(pitching_names)
+
+pitching_gs_df <- scrape_to_df(tigs_pitchers, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(7)", "gs")
+#print(pitching_gs_df)
+pitching_ip_df <- scrape_to_df(tigs_pitchers, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(12)", "ip")
+#print(pitching_ip_df)
+pitching_era_df <- scrape_to_df(tigs_pitchers, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(5)", "era")
+#print(pitching_era_df)
+pitching_whip_df <- scrape_to_df(tigs_pitchers, ".notranslate .is-table-pinned-lGP8KWTK:nth-child(20)", "whip")
+#print(pitching_whip_df)
+
+
+```
+
+``` {r}
+#in this section I had to wrangle the name df's because they would not come out right
+#ended up having to combine the row with the one below it to get a full name
+
+combined_names <- paste(batting_names[c(TRUE, FALSE)], batting_names[c(FALSE, TRUE)])
+batting_name_df <- data.frame(full_name = combined_names)
+#print(batting_name_df)
+
+combined_names <- paste(pitching_names[c(TRUE, FALSE)], pitching_names[c(FALSE, TRUE)])
+pitching_name_df <- data.frame(full_name = combined_names)
+#print(pitching_name_df)
+
+```
+
+``` {r}
+#adding the rest of the batter stats to their names with left joins and ids
+#also converting all the cols to numeric
+
+combined_batting_df <- batting_name_df %>%
+  mutate(id = row_number()) %>%
+  left_join(batting_ops_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(batting_ab_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(batting_ks_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(batting_hrs_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(batting_bbs_df %>% mutate(id = row_number()), by = "id") %>%
+  convert_cols_numeric(c("ops", "ab", "ks", "hrs", "bbs")) %>%
+  filter(ops != 0.000, ab >= 40) %>%
+  mutate(status = if_else(ab >= 250, "Everyday", "Bench"))
+
+#view(combined_batting_df)
+```
+
+```{r}
+#adding the rest of the pitcher stats to their names with left joins and ids
+#also converting all the cols to numeric
+
+combined_pitching_df <- pitching_name_df %>%
+  mutate(id = row_number()) %>%
+  left_join(pitching_gs_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(pitching_ip_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(pitching_era_df %>% mutate(id = row_number()), by = "id") %>%
+  left_join(pitching_whip_df %>% mutate(id = row_number()), by = "id") %>%
+  convert_cols_numeric(c("gs", "ip", "era", "whip")) %>%
+  filter(ip >= 15) %>%
+  mutate(status = if_else(gs >= 7, "Starter", "Reliever"))
+
+#view(combined_pitching_df)
+```
+
+``` {r}
+#for running shiny app
+
+runApp("TigersAnalysis")
+
+```
